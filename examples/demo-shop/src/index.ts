@@ -32,8 +32,17 @@ const fg = new FlagGuardClient({
     console.log(`[flagguard] report failed (shop keeps working): ${String(error)}`),
 });
 
-// Demo state: the injected bug, and counters for the page.
-const bug = { on: false, failRate: 0.8 };
+/**
+ * Demo state: the injected bug and counters for the page.
+ * scope 'new'  = only the new checkout fails (a bug in the new code).
+ * scope 'all'  = both checkouts fail (a shared outage, e.g. the database is down).
+ * The second case is the one FlagGuard must NOT act on: disabling the flag would not help.
+ */
+const bug: { on: boolean; failRate: number; scope: 'new' | 'all' } = {
+  on: false,
+  failRate: 0.8,
+  scope: 'new',
+};
 const stats = { newOk: 0, newFailed: 0, classicOk: 0, classicFailed: 0 };
 
 /**
@@ -47,14 +56,24 @@ function usesNewCheckout(userId: string): boolean {
   return bucket < rolloutPercent;
 }
 
+function failing(): boolean {
+  return bug.on && Math.random() < bug.failRate;
+}
+
 async function newCheckout(): Promise<string> {
-  if (bug.on && Math.random() < bug.failRate) {
-    throw new TypeError("Cannot read properties of undefined (reading 'price')");
+  if (failing()) {
+    throw bug.scope === 'all'
+      ? new Error('could not save order: database connection refused')
+      : new TypeError("Cannot read properties of undefined (reading 'price')");
   }
   return 'Paid with one-click checkout';
 }
 
 async function classicCheckout(): Promise<string> {
+  // Only a shared outage reaches the old, well-tested code path.
+  if (bug.scope === 'all' && failing()) {
+    throw new Error('could not save order: database connection refused');
+  }
   return 'Paid with classic checkout';
 }
 

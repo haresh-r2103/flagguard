@@ -56,8 +56,13 @@ export function page(): string {
       <div class="kv"><span>Rollout while ON</span><span id="rollout">…</span></div>
       <div class="row" style="margin-top:14px">
         <button class="danger" id="break">Break new checkout</button>
+        <button class="danger" id="outage">Simulate DB outage</button>
         <button id="fix">Fix it</button>
       </div>
+      <p class="sub" style="margin:12px 0 0; font-size:13px">
+        A DB outage breaks both checkouts equally, so FlagGuard should
+        <strong>not</strong> disable the flag.
+      </p>
     </section>
 
     <section class="card" style="grid-column: 1 / -1">
@@ -81,7 +86,10 @@ export function page(): string {
     const s = await (await fetch('/status')).json();
     $('flag').textContent = s.flag.enabled ? 'ON' : 'OFF';
     $('flag').className = 'pill ' + (s.flag.enabled ? 'on' : 'off');
-    $('bug').textContent = s.bug.on ? 'Broken (' + Math.round(s.bug.failRate * 100) + '% fail)' : 'Healthy';
+    $('bug').textContent = s.bug.on
+      ? (s.bug.scope === 'all' ? 'DB outage — both paths' : 'New checkout broken')
+        + ' (' + Math.round(s.bug.failRate * 100) + '% fail)'
+      : 'Healthy';
     $('bug').className = 'pill ' + (s.bug.on ? 'broken' : 'on');
     $('rollout').textContent = s.rolloutPercent + '% of users';
     for (const k of ['newOk', 'newFailed', 'classicOk', 'classicFailed']) $(k).textContent = s.stats[k];
@@ -95,8 +103,9 @@ export function page(): string {
     $('result').style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
     refresh();
   };
-  $('break').onclick = () => post('/admin/bug', { on: true }).then(refresh);
-  $('fix').onclick = () => post('/admin/bug', { on: false }).then(refresh);
+  $('break').onclick = () => post('/admin/bug', { on: true, scope: 'new' }).then(refresh);
+  $('outage').onclick = () => post('/admin/bug', { on: true, scope: 'all' }).then(refresh);
+  $('fix').onclick = () => post('/admin/bug', { on: false, scope: 'new' }).then(refresh);
   refresh();
   setInterval(refresh, 1000);
 </script>
