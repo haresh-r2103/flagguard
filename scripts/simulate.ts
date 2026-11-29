@@ -16,6 +16,7 @@ const { values } = parseArgs({
     seconds: { type: 'string', default: '90' },
     'bug-at': { type: 'string', default: '20' },
     users: { type: 'string', default: '1000' },
+    scope: { type: 'string', default: 'new' }, // 'new' = bug in the new code, 'all' = shared outage
   },
 });
 
@@ -24,6 +25,7 @@ const rps = Number(values.rps);
 const seconds = Number(values.seconds);
 const bugAt = Number(values['bug-at']);
 const users = Number(values.users);
+const scope = values.scope === 'all' ? 'all' : 'new';
 
 type Result = { ok: boolean; checkout: 'new' | 'classic' };
 
@@ -55,20 +57,26 @@ const pct = (bad: number, total: number) =>
 
 console.log(`Simulating ${rps} checkouts/s for ${seconds}s against ${shop}`);
 console.log(
-  bugAt >= 0
-    ? `Bug will be injected into the new checkout at ${bugAt}s`
-    : 'No bug will be injected',
+  bugAt < 0
+    ? 'No bug will be injected'
+    : scope === 'all'
+      ? `A database outage (BOTH checkouts failing) starts at ${bugAt}s`
+      : `A bug will be injected into the new checkout at ${bugAt}s`,
 );
 console.log('');
 console.log('  time   new ok / fail  err   classic ok / fail  err   flag');
 
-await post('/admin/bug', { on: false });
+await post('/admin/bug', { on: false, scope: 'new' });
 await post('/admin/reset-stats', {});
 
 for (let second = 0; second < seconds; second++) {
   if (second === bugAt) {
-    await post('/admin/bug', { on: true });
-    console.log(`  ----- ${second}s: bug injected into the new checkout -----`);
+    await post('/admin/bug', { on: true, scope });
+    console.log(
+      scope === 'all'
+        ? `  ----- ${second}s: database outage: BOTH checkouts failing -----`
+        : `  ----- ${second}s: bug injected into the new checkout -----`,
+    );
   }
 
   const started = Date.now();

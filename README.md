@@ -34,6 +34,13 @@ npm run simulate     # 3. 20 checkouts/s; a bug hits the new checkout at 20 s
 FlagGuard switches `new_checkout` off about 15 s after the bug, and the shop moves every
 user back to the classic checkout within 10 s more. The traffic is simulated.
 
+The important counter-test: a failure that hits both the new and the old code equally, as if
+the database were down, must **not** disable the flag, because switching it off would not help.
+
+```bash
+npm run simulate -- --scope all     # both checkouts fail; FlagGuard stays quiet
+```
+
 ## Development
 
 Requires Node.js 20 or newer.
@@ -98,7 +105,9 @@ await fg.guard('new_checkout', isOn, () => (isOn ? newCheckout(order) : oldCheck
 `guard()` never waits on the network. Counts are sent every 5 s in the background, and if
 FlagGuard is down the app carries on as normal (fail-open).
 
-See [docs/architecture.md](docs/architecture.md) for the design.
+See [docs/architecture.md](docs/architecture.md) for the design and
+[docs/TESTING.md](docs/TESTING.md) for how to run and test every layer, including the
+scenario tests that show when FlagGuard deliberately does nothing.
 
 ## License
 

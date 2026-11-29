@@ -32,8 +32,17 @@ const fg = new FlagGuardClient({
     console.log(`[flagguard] report failed (shop keeps working): ${String(error)}`),
 });
 
-// Demo state: the injected bug, and counters for the page.
-const bug = { on: false, failRate: 0.8 };
+/**
+ * Demo state: the injected bug and counters for the page.
+ * scope 'new'  = only the new checkout fails (a bug in the new code).
+ * scope 'all'  = both checkouts fail (a shared outage, e.g. the database is down).
+ * The second case is the one FlagGuard must NOT act on: disabling the flag would not help.
+ */
+const bug: { on: boolean; failRate: number; scope: 'new' | 'all' } = {
+  on: false,
+  failRate: 0.8,
+  scope: 'new',
+};
 const stats = { newOk: 0, newFailed: 0, classicOk: 0, classicFailed: 0 };
 
 /**
@@ -47,14 +56,24 @@ function usesNewCheckout(userId: string): boolean {
   return bucket < rolloutPercent;
 }
 
+function failing(): boolean {
+  return bug.on && Math.random() < bug.failRate;
+}
+
 async function newCheckout(): Promise<string> {
-  if (bug.on && Math.random() < bug.failRate) {
-    throw new TypeError("Cannot read properties of undefined (reading 'price')");
+  if (failing()) {
+    throw bug.scope === 'all'
+      ? new Error('could not save order: database connection refused')
+      : new TypeError("Cannot read properties of undefined (reading 'price')");
   }
   return 'Paid with one-click checkout';
 }
 
 async function classicCheckout(): Promise<string> {
+  // Only a shared outage reaches the old, well-tested code path.
+  if (bug.scope === 'all' && failing()) {
+    throw new Error('could not save order: database connection refused');
+  }
   return 'Paid with classic checkout';
 }
 
@@ -87,12 +106,18 @@ app.get('/status', (_req, res) => {
   });
 });
 
-/** Demo control: break or fix the new checkout. Body: { "on": true, "failRate": 0.8 } */
+/**
+ * Demo control: break or fix checkout.
+ * Body: { "on": true, "failRate": 0.8, "scope": "new" | "all" }
+ * scope "new" = a bug in the new code; "all" = a shared outage that breaks both paths.
+ */
 app.post('/admin/bug', (req, res) => {
   bug.on = Boolean(req.body?.on);
   if (typeof req.body?.failRate === 'number')
     bug.failRate = Math.min(1, Math.max(0, req.body.failRate));
-  console.log(`[shop] bug ${bug.on ? `ON (${bug.failRate * 100}% of new checkouts fail)` : 'OFF'}`);
+  if (req.body?.scope === 'new' || req.body?.scope === 'all') bug.scope = req.body.scope;
+  const what = bug.scope === 'all' ? 'ALL checkouts (shared outage)' : 'new checkouts only';
+  console.log(`[shop] bug ${bug.on ? `ON (${bug.failRate * 100}% of ${what} fail)` : 'OFF'}`);
   res.json(bug);
 });
 

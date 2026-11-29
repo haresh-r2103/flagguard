@@ -179,6 +179,36 @@ flags:
     expect(fake.disable).toHaveBeenCalledTimes(1);
   });
 
+  it('starts guarding again once a human turns the flag back on', async () => {
+    const controller: FlagController = {
+      getState: vi.fn().mockResolvedValue({ id: 1, enabled: false }),
+      disable: vi.fn().mockResolvedValue(undefined),
+    };
+    const { guardian, events } = setup(false, controller);
+    for (let i = 0; i < 3; i++) await guardian.checkOnce();
+    expect(controller.disable).toHaveBeenCalledTimes(1);
+
+    // Still off in Flagsmith: nothing to guard, so no further kills.
+    for (let i = 0; i < 5; i++) await guardian.checkOnce();
+    expect(controller.disable).toHaveBeenCalledTimes(1);
+
+    // A human fixes the bug and turns it back on, but it is still breaching.
+    (controller.getState as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 1, enabled: true });
+    for (let i = 0; i < 3; i++) await guardian.checkOnce();
+    expect(controller.disable).toHaveBeenCalledTimes(2);
+    expect(events.map((e) => e.type)).toEqual(['killed', 'killed']);
+  });
+
+  it('keeps guarding when it cannot read the flag state, instead of acting blindly', async () => {
+    const controller: FlagController = {
+      getState: vi.fn().mockRejectedValue(new Error('Flagsmith unreachable')),
+      disable: vi.fn().mockResolvedValue(undefined),
+    };
+    const { guardian } = setup(false, controller);
+    for (let i = 0; i < 6; i++) await guardian.checkOnce();
+    expect(controller.disable).toHaveBeenCalledTimes(1); // no second kill while state is unknown
+  });
+
   it('in dry run, reports what it would do and never calls Flagsmith', async () => {
     const { guardian, fake, events } = setup(true);
     for (let i = 0; i < 4; i++) await guardian.checkOnce();
