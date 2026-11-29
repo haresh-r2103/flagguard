@@ -34,6 +34,10 @@ baseline, reports arriving late, floods, bad keys and a Flagsmith that stays dow
 
 ## Layer 3: the API by hand
 
+> These reports describe a badly broken feature, so with `dry_run: false` FlagGuard will
+> disable the flag for real after three of them. Either set `dry_run: true` for this layer,
+> or turn the flag back on afterwards: FlagGuard notices and starts guarding it again.
+
 ```bash
 npm run dev:server                  # terminal 1
 curl localhost:4000/health          # terminal 2
@@ -174,6 +178,8 @@ docker compose start flagsmith
   The alert lists the other flags that were on, so a human can spot it.
 - Code that is not behind a flag cannot be protected: there is nothing to switch off.
 - Silent bugs (wrong prices, corrupted data) and slow degradations are not detected.
-- FlagGuard does not notice when a human re-enables a flag; restart it to guard that flag again.
+- A flag FlagGuard disabled is skipped until a human turns it back on, which it checks for on
+  every pass. While the flag is off there are no log lines about it, because there is nothing
+  to guard.
 - Windows are in memory, so a restart loses up to 60 s of counts. The audit log is on disk.
 - A single instance only: running several copies would need shared state such as Redis.

@@ -50,9 +50,28 @@ export class Guardian {
     const now = this.now();
 
     for (const { environment, flag, rule } of config.guardedFlags()) {
+      const key = `${environment}/${flag}`;
+
+      // A flag FlagGuard disabled stays off until a human fixes the bug and turns it back on.
+      // Until then there is nothing to guard, so skip it quietly. Once it is on again, start
+      // guarding it from a clean slate. Without this, FlagGuard would ignore a flag forever
+      // after one kill, and the silence is impossible to tell apart from "all is well".
+      if (this.tracker.isKilled(key)) {
+        if (config.dryRun) continue; // nothing was ever disabled, so there is nothing to re-arm
+        let enabled: boolean;
+        try {
+          ({ enabled } = await this.deps.controller.getState(environment, flag));
+        } catch (error) {
+          this.log(`[check] ${key}: could not read its state in Flagsmith: ${String(error)}`);
+          continue;
+        }
+        if (!enabled) continue; // still off: as intended, stay quiet
+        this.tracker.reset(key);
+        this.log(`[check] ${key} was turned back on in Flagsmith; guarding it again`);
+      }
+
       const totals = store.get(environment, flag).totals(now);
       const evaluation = evaluate(totals, rule);
-      const key = `${environment}/${flag}`;
       const { action, streak } = this.tracker.record(key, evaluation, rule.consecutiveBreaches);
 
       if (evaluation.verdict === 'breach' && action === 'none') {
