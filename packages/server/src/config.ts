@@ -87,6 +87,28 @@ function toRule(base: KillRuleConfig, o: RuleOverrides): KillRuleConfig {
 
 export class ConfigError extends Error {}
 
+/**
+ * Reads environment keys from FLAGSMITH_ENVIRONMENT_KEYS, e.g.
+ *   FLAGSMITH_ENVIRONMENT_KEYS=development=ABC123,production=XYZ789
+ * Useful in Docker, where editing a YAML file inside the image is awkward.
+ * Values here win over flagguard.yml, so one image can serve any environment.
+ */
+function parseEnvironmentKeys(raw: string | undefined): Record<string, string> {
+  if (raw === undefined || raw.trim() === '') return {};
+  const keys: Record<string, string> = {};
+  for (const pair of raw.split(',')) {
+    const [name, ...rest] = pair.split('=');
+    const value = rest.join('=').trim();
+    if (name === undefined || name.trim() === '' || value === '') {
+      throw new ConfigError(
+        `Invalid FLAGSMITH_ENVIRONMENT_KEYS entry "${pair}". Use name=key,name2=key2`,
+      );
+    }
+    keys[name.trim()] = value;
+  }
+  return keys;
+}
+
 /** Builds the config from YAML text and environment variables. Pure, so tests need no files. */
 export function parseConfig(yamlText: string, env: NodeJS.ProcessEnv): ServerConfig {
   const raw: unknown = yamlText.trim() === '' ? {} : parseYaml(yamlText);
@@ -119,6 +141,11 @@ export function parseConfig(yamlText: string, env: NodeJS.ProcessEnv): ServerCon
     }
   }
 
+  const environmentKeys = {
+    ...file.flagsmith.environment_keys,
+    ...parseEnvironmentKeys(env.FLAGSMITH_ENVIRONMENT_KEYS),
+  };
+
   const adminKey = env.FLAGSMITH_ADMIN_API_KEY?.trim() || undefined;
   if (!file.dry_run) {
     if (adminKey === undefined) {
@@ -128,12 +155,11 @@ export function parseConfig(yamlText: string, env: NodeJS.ProcessEnv): ServerCon
     }
     const missing = [...rules.values()]
       .map((r) => r.environment)
-      .filter(
-        (e, i, all) => all.indexOf(e) === i && file.flagsmith.environment_keys[e] === undefined,
-      );
+      .filter((e, i, all) => all.indexOf(e) === i && environmentKeys[e] === undefined);
     if (missing.length > 0) {
       throw new ConfigError(
-        `dry_run is false, so flagsmith.environment_keys needs a key for: ${missing.join(', ')}`,
+        `dry_run is false, so a Flagsmith environment key is needed for: ${missing.join(', ')}. ` +
+          'Set flagsmith.environment_keys in flagguard.yml or FLAGSMITH_ENVIRONMENT_KEYS in .env',
       );
     }
   }
@@ -146,7 +172,7 @@ export function parseConfig(yamlText: string, env: NodeJS.ProcessEnv): ServerCon
     flagsmith: {
       apiUrl: env.FLAGSMITH_API_URL?.trim() || 'https://api.flagsmith.com/api/v1',
       adminKey,
-      environmentKeys: file.flagsmith.environment_keys,
+      environmentKeys,
     },
     ruleFor: (environment, flag) => rules.get(`${environment}\u0000${flag}`)?.rule,
     guardedFlags: () => [...rules.values()],
