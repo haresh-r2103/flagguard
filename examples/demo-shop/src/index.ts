@@ -106,12 +106,18 @@ app.get('/status', (_req, res) => {
   });
 });
 
-/** Demo control: break or fix the new checkout. Body: { "on": true, "failRate": 0.8 } */
+/**
+ * Demo control: break or fix checkout.
+ * Body: { "on": true, "failRate": 0.8, "scope": "new" | "all" }
+ * scope "new" = a bug in the new code; "all" = a shared outage that breaks both paths.
+ */
 app.post('/admin/bug', (req, res) => {
   bug.on = Boolean(req.body?.on);
   if (typeof req.body?.failRate === 'number')
     bug.failRate = Math.min(1, Math.max(0, req.body.failRate));
-  console.log(`[shop] bug ${bug.on ? `ON (${bug.failRate * 100}% of new checkouts fail)` : 'OFF'}`);
+  if (req.body?.scope === 'new' || req.body?.scope === 'all') bug.scope = req.body.scope;
+  const what = bug.scope === 'all' ? 'ALL checkouts (shared outage)' : 'new checkouts only';
+  console.log(`[shop] bug ${bug.on ? `ON (${bug.failRate * 100}% of ${what} fail)` : 'OFF'}`);
   res.json(bug);
 });
 
