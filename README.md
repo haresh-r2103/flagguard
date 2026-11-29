@@ -1,78 +1,207 @@
 # FlagGuard
 
-Automatic kill switch for [Flagsmith](https://github.com/Flagsmith/flagsmith) feature flags.
-When the code behind a flag starts failing more than the code it replaced, FlagGuard switches
-the flag off and tells your team.
+**An automatic kill switch for [Flagsmith](https://github.com/Flagsmith/flagsmith) feature flags.**
+When the code behind a flag starts failing more than the code it replaced, FlagGuard turns the
+flag off in Flagsmith and tells your team — in about 15 seconds, at 2 a.m., with nobody awake.
 
-> Work in progress for the WeMakeDevs Flagsmith hackathon (Track 3: Build on Open Source Flagsmith).
+Built for the WeMakeDevs Flagsmith hackathon, **Track 3: Build on Open Source Flagsmith**.
 
-## Status
+## The problem
 
-| Phase                    | State |
-| ------------------------ | ----- |
-| 0. Scaffold              | Done  |
-| 1. Sliding window        | Done  |
-| 2. Kill rule             | Done  |
-| 3. Report API            | Done  |
-| 4. Acting (Flagsmith)    | Done  |
-| 5. Alerts and audit      | Done  |
-| 6. SDK                   | Done  |
-| 7. Demo shop, simulation | Done  |
-| 8. Self-hosted setup     | Next  |
+Feature flags let you ship new code dark and turn it on when you are ready. But when the new
+code breaks in production, a human still has to notice, work out which flag, and switch it off.
+Overnight that can take hours, and every user in those hours hits the broken path.
 
-## Demo
+## The idea that makes it safe
 
-Three terminals, from the repo root, with `.env` and `flagguard.yml` filled in and
-`new_checkout` turned **ON** in Flagsmith:
+Most automatic kill switches watch a single error rate. That is why teams turn them off: they
+fire during a database outage, disable a healthy feature, and make a bad night worse.
 
-```bash
-npm run dev:server   # 1. FlagGuard on :4000
-npm run dev:shop     # 2. Demo shop on http://localhost:3000 (open it in a browser)
-npm run simulate     # 3. 20 checkouts/s; a bug hits the new checkout at 20 s
+FlagGuard compares the **flag-on** path against the **flag-off** path it replaced:
+
+```
+disable the flag when   error_rate(on) − error_rate(off) > threshold
 ```
 
-FlagGuard switches `new_checkout` off about 15 s after the bug, and the shop moves every
-user back to the classic checkout within 10 s more. The traffic is simulated.
+| What happened          | ON  | OFF | Difference | FlagGuard        |
+| ---------------------- | --- | --- | ---------- | ---------------- |
+| A bug in the new code  | 80% | 1%  | 79 points  | disables it      |
+| The database goes down | 80% | 80% | 0 points   | **does nothing** |
 
-The important counter-test: a failure that hits both the new and the old code equally, as if
-the database were down, must **not** disable the flag, because switching it off would not help.
+Anything that breaks old and new code equally cancels out. The second row is the case worth
+testing, and there is a command below that demonstrates it.
 
-```bash
-npm run simulate -- --scope all     # both checkouts fail; FlagGuard stays quiet
-```
+## Try it: one command
 
-## Development
-
-Requires Node.js 20 or newer.
+Requires Docker and Node.js 20+.
 
 ```bash
-npm install
-npm test          # run all tests
-npm run check     # typecheck + formatting + tests
-cp .env.example .env   # then fill in your keys (never commit .env)
-cp flagguard.example.yml flagguard.yml
-npm run dev:server     # FlagGuard on http://localhost:4000
-npm run check:flagsmith  # read-only: can FlagGuard see your flags in Flagsmith?
+git clone https://github.com/haresh-r2103/flagguard.git && cd flagguard
+docker compose up -d
 ```
 
-FlagGuard starts in **dry run**: it logs what it would disable but changes nothing.
-Set `dry_run: false` in `flagguard.yml` once `check:flagsmith` passes.
+That starts Postgres, **self-hosted Flagsmith**, FlagGuard and a demo shop.
 
-Every decision is written to `data/audit.jsonl`. Set `DISCORD_WEBHOOK_URL` and/or
-`ALERT_WEBHOOK_URL` in `.env` to get one alert per incident.
+1. Open <http://localhost:8000/signup> and create the first account.
+2. Create a project, then a feature named `new_checkout`, left disabled.
+3. Copy your keys into `.env` (see `.env.example`):
 
-### Report API
+   ```bash
+   cp .env.example .env
+   openssl rand -hex 24                      # use this as FLAGGUARD_INGEST_KEY
+   # FLAGSMITH_ADMIN_API_KEY     — Organisation Settings → API Keys
+   # FLAGSMITH_ENVIRONMENT_KEYS  — development=<client-side key from Environment → SDK Keys>
+   # FLAGSMITH_SERVER_KEY        — ser.<server-side key from the same page>
+   ```
 
-`POST /v1/report` with `Authorization: Bearer <FLAGGUARD_INGEST_KEY>`:
+4. Apply them and confirm the connection:
 
-```json
-{
-  "flag": "new_checkout",
-  "environment": "development",
-  "window_start": "2026-11-28T10:00:25Z",
-  "on": { "requests": 100, "errors": 80 },
-  "off": { "requests": 100, "errors": 1 }
-}
+   ```bash
+   docker compose up -d --force-recreate flagguard demo-shop
+   FLAGSMITH_API_URL=http://localhost:8000/api/v1 npm run check:flagsmith
+   ```
+
+   Expect `OK    development/new_checkout: OFF`. This command only reads; it changes nothing.
+
+5. Turn `new_checkout` **ON** in the dashboard, open <http://localhost:3000>, and run:
+
+   ```bash
+   npm install
+   npm run simulate                   # 20 checkouts/s; a bug hits the new checkout at 20 s
+   ```
+
+Watch `docker compose logs -f flagguard`. FlagGuard counts three breaching checks, disables the
+flag in Flagsmith, and the shop moves every shopper back to the working checkout. The traffic
+is simulated.
+
+Then the counter-test, which is the point of the whole design:
+
+```bash
+npm run simulate -- --scope all    # the database goes down: BOTH checkouts fail
+```
+
+FlagGuard stays silent and the flag stays on, because disabling it would help nobody.
+
+Three keys rather than one is deliberate: only the organisation key can change a flag, and it
+exists in exactly one place — the FlagGuard container. Applications get a key that can only
+send reports.
+
+## How Flagsmith is used
+
+Flagsmith is not a dependency bolted on the side; the flag **is** the safety mechanism.
+
+| Flagsmith feature                                            | What FlagGuard does with it                                                        |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| Self-hosted Flagsmith (`docker-compose.yml`)                 | The whole stack runs from this repo; no cloud account needed                       |
+| Admin API `GET /environments/{key}/featurestates/`           | Finds a flag's environment-default state and whether it is on                      |
+| Admin API `PATCH .../featurestates/{id}/` → `enabled: false` | Disables the flag — the kill itself                                                |
+| Admin API `PATCH /api/__future__/.../features/{id}/`         | Fallback for environments with feature versioning, which refuse the older endpoint |
+| Flags API `GET /flags/` with `X-Environment-Key`             | The demo shop reads flag state, cached and polled every 10 s                       |
+| Environments                                                 | Every window, streak and kill is tracked per `(environment, flag)`                 |
+
+FlagGuard also re-reads a flag's state on every pass, so when a human fixes the bug and turns
+the flag back on, it resumes guarding within 5 seconds.
+
+## How it works
+
+```
+ Your app                          FlagGuard                        Flagsmith
+ ┌──────────────────┐              ┌─────────────────────┐          ┌──────────────┐
+ │ guard('flag',    │  POST        │ sliding window      │  PATCH   │ flag → off   │
+ │   isOn, fn)      │─ /v1/report ─│  12 × 5 s buckets   │─────────▶│              │
+ │                  │  every 5 s   │ ↓                   │          └──────────────┘
+ │ counts in memory │              │ kill rule           │          ┌──────────────┐
+ │ never waits      │              │  sample · baseline  │─────────▶│ Discord      │
+ └──────────────────┘              │  floor · 3 in a row │          │ audit.jsonl  │
+                                   └─────────────────────┘          └──────────────┘
+```
+
+1. `guard()` runs your code and counts the outcome against the on or off path, in memory.
+2. Every 5 s the SDK sends one batched report per flag, in the background, with a 500 ms timeout.
+3. FlagGuard adds it to a 60-second sliding window (12 buckets of 5 s in a ring buffer).
+4. Every 5 s it evaluates each guarded flag: enough traffic, worse than baseline, above the
+   floor, breaching three checks in a row.
+5. It sets the flag off in Flagsmith (retrying with backoff), sends one alert, and appends an
+   audit record.
+
+| Package              | Role                                                      | Network? |
+| -------------------- | --------------------------------------------------------- | -------- |
+| `packages/core`      | Sliding windows and the kill rule. Pure functions.        | no       |
+| `packages/server`    | Report API, check loop, Flagsmith actions, alerts, audit. | yes      |
+| `packages/sdk`       | `guard()` for apps, batched background reporting.         | yes      |
+| `examples/demo-shop` | A shop whose new checkout can be broken on demand.        | yes      |
+
+The core imports nothing from the server or the SDK, so its tests need no network and no
+Flagsmith account, and a new input or output is a new adapter rather than a change to the logic.
+
+## Configuration
+
+`flagguard.yml` decides which flags are guarded and how sensitive each one is. Flags not listed
+here are refused, so a leaked ingest key cannot affect a flag you never asked FlagGuard to watch.
+
+```yaml
+dry_run: true # watch and alert, but change nothing. The default.
+
+defaults:
+  min_requests: 50 # do not judge until the new path has this many requests in the window
+  max_diff_points: 5 # disable when it is this many points worse than the old path
+  min_error_rate_percent: 2 # ...and above this rate
+  max_error_rate_without_baseline_percent: 25 # for flags at 100% rollout, with no baseline
+  consecutive_breaches: 3 # ...on this many checks in a row (about 15 s)
+
+flags:
+  # Payments: low traffic, high stakes — react fast, tolerate more false alarms
+  new_checkout:
+    environments: [development, production]
+    min_requests: 20
+    consecutive_breaches: 2
+
+  # Search ranking: huge traffic, cosmetic — be slow and sure
+  new_search:
+    environments: [production]
+    min_requests: 500
+    max_diff_points: 10
+    consecutive_breaches: 5
+```
+
+Every flag gets its own window, streak and alert state, so one failing feature never affects
+another. A payment flag and a search-ranking flag deserve different sensitivity, which is why
+the thresholds are per flag.
+
+FlagGuard starts in **dry run** and will not change anything until you set `dry_run: false`.
+It refuses to start if the ingest key is missing or weak, or if acting is enabled without the
+keys it would need.
+
+## Using the SDK
+
+```ts
+import { FlagGuardClient } from '@flagguard/sdk';
+
+const fg = new FlagGuardClient({
+  url: 'http://localhost:4000',
+  ingestKey: process.env.FLAGGUARD_INGEST_KEY!,
+  environment: 'production',
+});
+
+const isOn = flags.isFeatureEnabled('new_checkout'); // from the Flagsmith SDK
+
+await fg.guard('new_checkout', isOn, () => (isOn ? newCheckout(order) : oldCheckout(order)));
+```
+
+`guard()` runs your function, counts the outcome, and re-throws any error unchanged, so your
+own fallbacks and error pages behave exactly as before. It never waits on the network, and if
+FlagGuard is unreachable the application carries on as if FlagGuard did not exist.
+
+Any language can report directly over HTTP:
+
+```http
+POST /v1/report
+Authorization: Bearer <FLAGGUARD_INGEST_KEY>
+
+{ "flag": "new_checkout", "environment": "production",
+  "window_start": "2026-11-29T10:00:25Z",
+  "on":  { "requests": 500, "errors": 400 },
+  "off": { "requests": 500, "errors": 5 } }
 ```
 
 | Status | Meaning                                                      |
@@ -87,27 +216,36 @@ Every decision is written to `data/audit.jsonl`. Set `DISCORD_WEBHOOK_URL` and/o
 
 `GET /health` returns `{ "status": "ok", "dry_run": true, "flags_tracked": 1 }`.
 
-### Using the SDK in your app
+## Development and testing
 
-```ts
-import { FlagGuardClient } from '@flagguard/sdk';
-
-const fg = new FlagGuardClient({
-  url: 'http://localhost:4000',
-  ingestKey: process.env.FLAGGUARD_INGEST_KEY!,
-  environment: 'production',
-});
-
-const isOn = flags.isFeatureEnabled('new_checkout'); // from the Flagsmith SDK
-await fg.guard('new_checkout', isOn, () => (isOn ? newCheckout(order) : oldCheckout(order)));
+```bash
+npm install
+npm run check          # typecheck + formatting + 74 tests. What CI runs.
+npm run dev:server     # FlagGuard on :4000
+npm run dev:shop       # the demo shop on :3000
 ```
 
-`guard()` never waits on the network. Counts are sent every 5 s in the background, and if
-FlagGuard is down the app carries on as normal (fail-open).
+The tests replay every failure scenario behind the design: a shared outage, three requests at
+3 a.m., a flag at 100% rollout with no baseline, late reports, floods, forged keys and a
+Flagsmith that stays down.
 
-See [docs/architecture.md](docs/architecture.md) for the design and
-[docs/TESTING.md](docs/TESTING.md) for how to run and test every layer, including the
-scenario tests that show when FlagGuard deliberately does nothing.
+[docs/TESTING.md](docs/TESTING.md) covers all six layers, including the scenario tests that
+show FlagGuard deliberately doing nothing.
+
+## Design and limitations
+
+[docs/DESIGN.md](docs/DESIGN.md) records the eight design decisions, the failure scenario that
+settled each one, the trade-offs accepted, what the tests found that the design had missed, and
+the known limitations. [docs/architecture.md](docs/architecture.md) covers the structure.
+
+Worth knowing up front:
+
+- An error thrown in one flag's guard but caused by another flag's code is blamed on the wrong
+  flag. The alert lists the other flags that were on.
+- Code not behind a flag cannot be protected, and silent failures such as wrong prices are not
+  detected.
+- `dry_run` is global rather than per flag, and the 60 s window is not yet configurable.
+- A single instance only; running several copies would need shared state such as Redis.
 
 ## License
 
