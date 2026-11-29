@@ -151,8 +151,9 @@ vite.config.ts.timestamp-*
 # Turbo Repo (https://turborepo.dev/)
 .turbo
 
-# FlagGuard local data (audit log database)
-data/
+# FlagGuard local data (audit log). The folder is kept; its contents are not.
+data/*
+!data/.gitkeep
 *.db
 *.db-journal
 

@@ -1,0 +1,113 @@
+# The whole stack in one command: self-hosted Flagsmith, FlagGuard and the demo shop.
+#
+#   1. docker compose up -d
+#   2. Open http://localhost:8000/signup and create a project with a `new_checkout` flag
+#   3. Put the keys in .env (see .env.example), then: docker compose up -d flagguard demo-shop
+#   4. Open http://localhost:3000 and run: npm run simulate
+#
+# The Flagsmith services below follow Flagsmith's own docker-compose.yml:
+# https://github.com/Flagsmith/flagsmith/blob/main/docker-compose.yml
+
+x-flagsmith-env: &flagsmith-env
+  DATABASE_URL: postgresql://postgres:password@postgres:5432/flagsmith
+  USE_POSTGRES_FOR_ANALYTICS: 'true'
+  ENVIRONMENT: production
+  DJANGO_ALLOWED_HOSTS: '*' # local demo only; restrict this in production
+  FLAGSMITH_DOMAIN: localhost:8000
+  DJANGO_SECRET_KEY: local-demo-secret # local demo only; use a real secret in production
+  WAREHOUSE_CREDENTIALS_SECRET: local-demo-secret
+  TASK_RUN_METHOD: SEPARATE_THREAD # no separate task-processor container needed
+
+volumes:
+  pgdata:
+
+services:
+  postgres:
+    image: postgres:15.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flagsmith
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -d flagsmith -U postgres']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 20s
+
+  # Applies database migrations once, then exits.
+  flagsmith-migrate:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    command: [migrate]
+    environment: *flagsmith-env
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Self-hosted Flagsmith: dashboard and REST API on http://localhost:8000
+  flagsmith:
+    image: docker.flagsmith.com/flagsmith/flagsmith:latest
+    restart: unless-stopped
+    command: [serve]
+    environment: *flagsmith-env
+    ports:
+      - '8000:8000'
+    depends_on:
+      flagsmith-migrate:
+        condition: service_completed_successfully
+
+  flagguard:
+    build: .
+    restart: unless-stopped
+    command: ['npx', 'tsx', 'packages/server/src/index.ts']
+    environment:
+      PORT: 4000
+      FLAGGUARD_CONFIG: flagguard.docker.yml
+      FLAGGUARD_AUDIT_LOG: /app/data/audit.jsonl
+      # Inside the compose network, Flagsmith is reachable by service name.
+      FLAGSMITH_API_URL: http://flagsmith:8000/api/v1
+      FLAGGUARD_INGEST_KEY: ${FLAGGUARD_INGEST_KEY:?set FLAGGUARD_INGEST_KEY in .env}
+      FLAGSMITH_ADMIN_API_KEY: ${FLAGSMITH_ADMIN_API_KEY:-}
+      FLAGSMITH_ENVIRONMENT_KEYS: ${FLAGSMITH_ENVIRONMENT_KEYS:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    ports:
+      - '4000:4000'
+    volumes:
+      # The audit log lives on your machine, so it survives `docker compose down`.
+      - ./data:/app/data
+    depends_on:
+      flagsmith:
+        condition: service_started
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  demo-shop:
+    build: .
+    restart: unless-stopped
+    command: ['npx', 'tsx', 'examples/demo-shop/src/index.ts']
+    environment:
+      SHOP_PORT: 3000
+      SHOP_ENVIRONMENT: development
+      SHOP_ROLLOUT_PERCENT: ${SHOP_ROLLOUT_PERCENT:-50}
+      FLAGSMITH_API_URL: http://flagsmith:8000/api/v1
+      FLAGSMITH_SERVER_KEY: ${FLAGSMITH_SERVER_KEY:-}
+      FLAGGUARD_URL: http://flagguard:4000
+      FLAGGUARD_INGEST_KEY: ${FLAGGUARD_INGEST_KEY:?set FLAGGUARD_INGEST_KEY in .env}
+    ports:
+      - '3000:3000'
+    depends_on:
+      flagguard:
+        condition: service_started

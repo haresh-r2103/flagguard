@@ -1,0 +1,20 @@
+# FlagGuard config used inside Docker (see docker-compose.yml).
+# No keys here: the Flagsmith environment keys come from FLAGSMITH_ENVIRONMENT_KEYS in .env,
+# so this file never has to be edited to run the stack.
+
+dry_run: false
+
+rate_limit:
+  per_second: 10
+  burst: 20
+
+defaults:
+  min_requests: 50
+  max_diff_points: 5
+  min_error_rate_percent: 2
+  max_error_rate_without_baseline_percent: 25
+  consecutive_breaches: 3
+
+flags:
+  new_checkout:
+    environments: [development]

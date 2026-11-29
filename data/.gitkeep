@@ -1,0 +1,2 @@
+# Keeps this folder in git so Docker's bind mount uses your user's ownership,
+# not root's. The audit log itself (audit.jsonl) is git-ignored.

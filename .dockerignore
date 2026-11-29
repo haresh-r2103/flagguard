@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.git
+.github
+data
+dist
+coverage
+.env
+.env.*
+flagguard.yml
+*.md
+docs

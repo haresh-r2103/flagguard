@@ -201,6 +201,43 @@ flags:
   });
 });
 
+describe('config: Flagsmith environment keys from the environment', () => {
+  it('reads name=key pairs from FLAGSMITH_ENVIRONMENT_KEYS', () => {
+    const config = parseConfig('flags: { a: { environments: [development] } }', {
+      FLAGGUARD_INGEST_KEY: KEY,
+      FLAGSMITH_ENVIRONMENT_KEYS: 'development=ABC123, production=XYZ789',
+    });
+    expect(config.flagsmith.environmentKeys).toEqual({
+      development: 'ABC123',
+      production: 'XYZ789',
+    });
+  });
+
+  it('lets the environment override flagguard.yml, so one image fits any environment', () => {
+    const config = parseConfig('flagsmith: { environment_keys: { development: FROM_YAML } }', {
+      FLAGGUARD_INGEST_KEY: KEY,
+      FLAGSMITH_ENVIRONMENT_KEYS: 'development=FROM_ENV',
+    });
+    expect(config.flagsmith.environmentKeys.development).toBe('FROM_ENV');
+  });
+
+  it('rejects a malformed FLAGSMITH_ENVIRONMENT_KEYS instead of ignoring it', () => {
+    expect(() =>
+      parseConfig('', { FLAGGUARD_INGEST_KEY: KEY, FLAGSMITH_ENVIRONMENT_KEYS: 'development' }),
+    ).toThrow(/name=key/);
+  });
+
+  it('accepts an environment key supplied only through the environment', () => {
+    expect(() =>
+      parseConfig('dry_run: false\nflags: { a: { environments: [development] } }', {
+        FLAGGUARD_INGEST_KEY: KEY,
+        FLAGSMITH_ADMIN_API_KEY: 'admin',
+        FLAGSMITH_ENVIRONMENT_KEYS: 'development=ABC123',
+      }),
+    ).not.toThrow();
+  });
+});
+
 describe('config: acting settings', () => {
   it('requires the admin key once dry run is off', () => {
     expect(() => parseConfig('dry_run: false', { FLAGGUARD_INGEST_KEY: KEY })).toThrow(
