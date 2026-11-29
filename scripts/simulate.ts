@@ -57,9 +57,11 @@ const pct = (bad: number, total: number) =>
 
 console.log(`Simulating ${rps} checkouts/s for ${seconds}s against ${shop}`);
 console.log(
-  bugAt >= 0
-    ? `Bug will be injected into the new checkout at ${bugAt}s`
-    : 'No bug will be injected',
+  bugAt < 0
+    ? 'No bug will be injected'
+    : scope === 'all'
+      ? `A database outage (BOTH checkouts failing) starts at ${bugAt}s`
+      : `A bug will be injected into the new checkout at ${bugAt}s`,
 );
 console.log('');
 console.log('  time   new ok / fail  err   classic ok / fail  err   flag');
